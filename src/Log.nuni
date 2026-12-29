@@ -1,0 +1,175 @@
+module Log exposing
+    ( Logger, text, json, from, with, Level(..)
+    , Field, field
+    , debug, info, warning, error
+    )
+
+{-| Says what happens in a program: to a person while it is written, and to a program that searches the lines once it runs.
+
+    import Env
+    import Log exposing (Logger, field)
+    import Task exposing (Task)
+
+    log : Logger
+    log =
+        (if Env.get "LOG" == Just "json" then Log.json else Log.text)
+            |> Log.with [ field "service" "shop" ]
+
+    main : Task String ()
+    main =
+        log |> Log.info "listening" [ field "port" 8080 ]
+
+A line is a message, which is always the same for the same event, and fields with what differs. As text, and as JSON:
+
+    2026-12-29T18:46:38.364199Z info    listening service="shop" port=8080
+
+    {"time":"2026-12-29T18:46:38.364199Z","level":"info","message":"listening","service":"shop","port":8080}
+
+Lines go to standard error. To keep them in files or to send them elsewhere is the work of what starts the program, as systemd or Docker.
+
+
+# A logger
+
+@docs Logger, text, json, from, with, Level
+
+
+# Fields
+
+@docs Field, field
+
+
+# Lines
+
+@docs debug, info, warning, error
+
+-}
+
+import Console
+import Instant
+import Json
+import Log.Line as Line exposing (Form(..))
+import Task exposing (Task)
+
+
+{-| How lines are written, from which level on, and the fields that all of them have. It is a value like others: a program has one at the top of a
+module, and hands on another one only where there is something to add to it.
+-}
+type Logger
+    = Logger { form : Form, least : Level, fields : List Line.Field }
+
+
+{-| How much a line matters. `Error` is for what somebody should look at, and `Warning` for what may become that.
+-}
+type Level
+    = Debug
+    | Info
+    | Warning
+    | Error
+    deriving (Eq, Ord)
+
+
+{-| Lines for people, from `Info` on.
+-}
+text : Logger
+text =
+    Logger { form = AsText, least = Info, fields = [] }
+
+
+{-| Lines for programs, each an object of JSON, from `Info` on.
+-}
+json : Logger
+json =
+    Logger { form = AsJson, least = Info, fields = [] }
+
+
+{-| Leaves out what is below a level.
+
+    Log.text |> Log.from Log.Debug
+
+-}
+from : Level -> Logger -> Logger
+from least (Logger logger) =
+    Logger { logger | least = least }
+
+
+{-| Gives all lines some fields more, such as the number of the request that they are about.
+
+    handle request =
+        answer (log |> Log.with [ field "request" id, field "path" request.path ]) request
+
+A field takes the place of an earlier one by the same name.
+
+-}
+with : List Field -> Logger -> Logger
+with more (Logger logger) =
+    Logger { logger | fields = Line.join logger.fields (List.map worked more) }
+
+
+{-| What a line says besides its message: a name and a value.
+-}
+type Field
+    = Field String (() -> String)
+
+
+{-| A field of anything that can be written as JSON, also of records and types of your own that are `deriving (Encode)`.
+
+    field "order" 17
+
+    field "items" [ "tea", "cup" ]
+
+It is written only if its line is. `time`, `level` and `message` are there already, so a field by one of these names gets a `_` behind it.
+
+-}
+field : Encode a => String -> a -> Field
+field name value =
+    Field name (\_ -> Json.encode value)
+
+
+worked : Field -> Line.Field
+worked (Field name value) =
+    Line.field name (value ())
+
+
+{-| What helps to find a mistake. It is left out unless the logger is `from Debug`.
+-}
+debug : String -> List Field -> Logger -> Task x ()
+debug message more logger =
+    write Debug "debug" message more logger
+
+
+{-| What happens as it should.
+
+    log |> Log.info "order paid" [ field "order" order.id ]
+
+-}
+info : String -> List Field -> Logger -> Task x ()
+info message more logger =
+    write Info "info" message more logger
+
+
+{-| What is not as it should be, though the program goes on with its work.
+-}
+warning : String -> List Field -> Logger -> Task x ()
+warning message more logger =
+    write Warning "warning" message more logger
+
+
+{-| What could not be done.
+-}
+error : String -> List Field -> Logger -> Task x ()
+error message more logger =
+    write Error "error" message more logger
+
+
+write : Level -> String -> String -> List Field -> Logger -> Task x ()
+write level called message more (Logger logger) =
+    if level < logger.least then
+        Task.succeed ()
+
+    else
+        Task.defer
+            (\_ ->
+                Line.join logger.fields (List.map worked more)
+                    |> Line.toString logger.form { time = Instant.now (), level = called, message = message }
+                    |> Console.printError
+            )

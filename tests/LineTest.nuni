@@ -1,0 +1,82 @@
+module LineTest exposing (fields, forms, harm)
+
+import Duration
+import Expect exposing (Expectation)
+import Instant
+import Json
+import Json.Value as Value
+import Log.Line as Line exposing (Form(..), field)
+import Test exposing (Test, describe, test)
+
+
+line : Form -> String -> List Line.Field -> String
+line form message all =
+    Line.toString form { time = Instant.fromUnix (Duration.seconds 1800000000), level = "info", message = message } all
+
+
+is : String -> String -> String -> Test
+is name found wanted =
+    test name <| \_ -> Expect.equal wanted found
+
+
+forms : Test
+forms =
+    describe "a line"
+        [ is "is text" (line AsText "order paid" [ field "order" "17", field "items" "[\"tea\"]" ]) "2027-01-15T08:00:00Z info    order paid order=17 items=[\"tea\"]"
+        , is "is JSON" (line AsJson "order paid" [ field "order" "17", field "items" "[\"tea\"]" ]) "{\"time\":\"2027-01-15T08:00:00Z\",\"level\":\"info\",\"message\":\"order paid\",\"order\":17,\"items\":[\"tea\"]}"
+        , is "needs no fields" (line AsText "ready" []) "2027-01-15T08:00:00Z info    ready"
+        , is "needs none as JSON" (line AsJson "ready" []) "{\"time\":\"2027-01-15T08:00:00Z\",\"level\":\"info\",\"message\":\"ready\"}"
+        , is "can be in any language" (line AsText "año 日本 😀" []) "2027-01-15T08:00:00Z info    año 日本 😀"
+        ]
+
+
+fields : Test
+fields =
+    describe "fields"
+        [ test "the later one of a name is kept, at the end" <|
+            \_ ->
+                Line.join [ field "a" "1", field "b" "2" ] [ field "a" "3", field "c" "4", field "c" "5" ]
+                    |> Expect.equal [ field "b" "2", field "a" "3", field "c" "5" ]
+        , test "names that a line has already are changed" <|
+            \_ -> List.map (\name -> (field name "1").name) [ "time", "level", "message", "Time", "at" ] |> Expect.equal [ "time_", "level_", "message_", "Time", "at" ]
+        ]
+
+
+{-| What a visitor may send.
+-}
+bad : List String
+bad =
+    [ "a\nb", "a\u{000D}b", "\u{001B}[2Jgone", "\u{009B}2J", "\u{007F}", "\u{0085}next", "\u{2028}", "\u{2029}", "\u{202E}txt.exe", "\u{2066}x\u{2069}", "\u{0000}", "\t", "x level=error", "say \"no\"", "" ]
+
+
+harm : Test
+harm =
+    describe "what comes from outside"
+        [ test "is one harmless line, as a message, a value and a name" <|
+            \_ ->
+                List.concatMap (\text -> List.concatMap (\form -> [ line form text [], line form "m" [ field "f" (Json.encode text) ], line form "m" [ field text "1" ] ]) [ AsText, AsJson ]) bad
+                    |> List.filter (String.any (\c -> c < ' ' || c >= '\u{007F}'))
+                    |> Expect.equal []
+        , test "is the same text again when JSON is read" <|
+            \_ ->
+                List.filter (\text -> messageOf (line AsJson text [ field "f" (Json.encode text) ]) /= Just ( text, text )) bad
+                    |> Expect.equal []
+        , is "cannot look like a field" (line AsText "x level=error" []) "2027-01-15T08:00:00Z info    \"x level=error\""
+        , is "cannot look like the end of a text" (line AsText "say \"no\"" []) "2027-01-15T08:00:00Z info    \"say \\\"no\\\"\""
+        , is "is seen also if it is empty" (line AsText "" []) "2027-01-15T08:00:00Z info    \"\""
+        , is "shows which character it was" (line AsText "\u{202E}" []) "2027-01-15T08:00:00Z info    \"\\u202e\""
+        ]
+
+
+type alias Read =
+    { message : String, f : String }
+
+
+messageOf : String -> Maybe ( String, String )
+messageOf text =
+    Json.decode text |> Result.toMaybe |> Maybe.map (\read -> pair read)
+
+
+pair : Read -> ( String, String )
+pair { message, f } =
+    ( message, f )

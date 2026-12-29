@@ -1,0 +1,109 @@
+module Log.Line exposing (Field, Form(..), field, join, toString)
+
+{-| A line as it is written. No value and no message can end it, begin another one or tell a terminal what to do, whoever they come from.
+-}
+
+import Instant exposing (Instant)
+import Json
+
+
+type Form
+    = AsText
+    | AsJson
+
+
+{-| A name, and a value in JSON.
+-}
+type alias Field =
+    { name : String, value : String }
+
+
+field : String -> String -> Field
+field name value =
+    { name =
+        if name == "time" || name == "level" || name == "message" then
+            name ++ "_"
+
+        else
+            name
+    , value = harmless value
+    }
+
+
+{-| Of two by the same name only the later one is kept, as a reader of JSON may take either. There are few, so they are looked through.
+-}
+join : List Field -> List Field -> List Field
+join before more =
+    List.foldl
+        (\one all ->
+            if List.any (\other -> other.name == one.name) all then
+                List.push one (List.filter (\other -> other.name /= one.name) all)
+
+            else
+                List.push one all
+        )
+        before
+        more
+
+
+toString : Form -> { time : Instant, level : String, message : String } -> List Field -> String
+toString form { time, level, message } fields =
+    case form of
+        AsText ->
+            List.foldl (\one line -> line ++ " " ++ plain one.name ++ "=" ++ one.value)
+                (Instant.toIso time ++ " " ++ String.padRight 7 ' ' level ++ " " ++ plain message)
+                fields
+
+        AsJson ->
+            List.foldl (\one line -> line ++ "," ++ quoted one.name ++ ":" ++ one.value)
+                ("{\"time\":\"" ++ Instant.toIso time ++ "\",\"level\":\"" ++ level ++ "\",\"message\":" ++ quoted message)
+                fields
+                ++ "}"
+
+
+{-| As it is, unless it could be taken for something else: for another line, or for fields.
+-}
+plain : String -> String
+plain text =
+    if text == "" || String.any (\c -> c == '=' || c == '"' || c < ' ' || isCommand c) text then
+        quoted text
+
+    else
+        text
+
+
+quoted : String -> String
+quoted text =
+    harmless (Json.encode text)
+
+
+{-| JSON leaves these as they are, within a text, where they can be written as numbers too.
+-}
+harmless : String -> String
+harmless value =
+    if String.any isCommand value then
+        String.foldl (\c done -> if isCommand c then done ++ "\\u" ++ hex (Char.toCode c) else done ++ String.fromChar c) "" value
+
+    else
+        value
+
+
+{-| What some terminals and editors obey: they end a line, turn the direction of what follows, or begin a command.
+-}
+isCommand : Char -> Bool
+isCommand c =
+    c
+        >= '\u{007F}'
+        && (c <= '\u{009F}' || c == '\u{2028}' || c == '\u{2029}' || (c >= '\u{202A}' && c <= '\u{202E}') || (c >= '\u{2066}' && c <= '\u{2069}'))
+
+
+{-| Four digits.
+-}
+hex : Int -> String
+hex code =
+    List.map (\shift -> String.slice (digit shift code) (digit shift code + 1) "0123456789abcdef") [ 12, 8, 4, 0 ] |> String.concat
+
+
+digit : Int -> Int -> Int
+digit shift code =
+    modBy 16 (code // 2 ^ shift)
