@@ -47,7 +47,7 @@ It writes this, or with `LOG=json` what is below:
 {"time":"2026-12-29T18:46:38.371922Z","level":"info","message":"order paid","service":"shop","request":"7f3a","order":17,"items":["tea","cup"]}
 ```
 
-A field can be anything that can be written as JSON. `Log.from Log.Debug` also writes what is only of use to find a mistake.
+A field can be anything that can be written as JSON. `Log.from Log.debugLevel` also writes what is only of use to find a mistake.
 
 Lines go to standard error; to keep them is the work of what starts the program, such as systemd or Docker. What a visitor sends cannot end a line, begin
 another one or tell the terminal what to do: such characters are written as `\n` or `\u001b`.

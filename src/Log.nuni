@@ -1,5 +1,6 @@
 module Log exposing
-    ( Logger, text, json, from, with, Level(..)
+    ( Logger, text, json, from, with
+    , Level, debugLevel, infoLevel, warningLevel, errorLevel
     , Field, field
     , debug, info, warning, error
     )
@@ -26,11 +27,13 @@ A line is a message, which is always the same for the same event, and fields wit
     {"time":"2026-12-29T18:46:38.364199Z","level":"info","message":"listening","service":"shop","port":8080}
 
 Lines go to standard error. To keep them in files or to send them elsewhere is the work of what starts the program, as systemd or Docker.
+If standard error cannot be written, as when a disk is full, a line is lost and the program goes on.
 
 
 # A logger
 
-@docs Logger, text, json, from, with, Level
+@docs Logger, text, json, from, with
+@docs Level, debugLevel, infoLevel, warningLevel, errorLevel
 
 
 # Fields
@@ -58,33 +61,58 @@ type Logger
     = Logger { form : Form, least : Level, fields : List Line.Field }
 
 
-{-| How much a line matters. `Error` is for what somebody should look at, and `Warning` for what may become that.
+{-| How much a line matters.
 -}
 type Level
-    = Debug
-    | Info
-    | Warning
-    | Error
+    = Level Int
     deriving (Eq, Ord)
 
 
-{-| Lines for people, from `Info` on.
+{-| What helps to find a mistake.
+-}
+debugLevel : Level
+debugLevel =
+    Level 10
+
+
+{-| What happens as it should.
+-}
+infoLevel : Level
+infoLevel =
+    Level 20
+
+
+{-| What may become an error.
+-}
+warningLevel : Level
+warningLevel =
+    Level 30
+
+
+{-| What somebody should look at.
+-}
+errorLevel : Level
+errorLevel =
+    Level 40
+
+
+{-| Lines for people, from `infoLevel` on.
 -}
 text : Logger
 text =
-    Logger { form = AsText, least = Info, fields = [] }
+    Logger { form = AsText, least = infoLevel, fields = [] }
 
 
-{-| Lines for programs, each an object of JSON, from `Info` on.
+{-| Lines for programs, each an object of JSON, from `infoLevel` on.
 -}
 json : Logger
 json =
-    Logger { form = AsJson, least = Info, fields = [] }
+    Logger { form = AsJson, least = infoLevel, fields = [] }
 
 
 {-| Leaves out what is below a level.
 
-    Log.text |> Log.from Log.Debug
+    Log.text |> Log.from Log.debugLevel
 
 -}
 from : Level -> Logger -> Logger
@@ -117,7 +145,10 @@ type Field
 
     field "items" [ "tea", "cup" ]
 
-It is written only if its line is. `time`, `level` and `message` are there already, so a field by one of these names gets a `_` behind it.
+`time`, `level` and `message` are there already, so a field by one of these names gets a `_` behind it, as `time_`, and `time_` gets one more.
+
+The value itself is worked out where it stands, as every argument is, also if its line is left out. Only making JSON of it waits until the line is
+written; for a field of `with` that is done once, right away. So nothing should be computed only for a line of `debug`.
 
 -}
 field : Encode a => String -> a -> Field
@@ -130,11 +161,11 @@ worked (Field name value) =
     Line.field name (value ())
 
 
-{-| What helps to find a mistake. It is left out unless the logger is `from Debug`.
+{-| What helps to find a mistake. It is left out unless the logger is `from debugLevel`.
 -}
 debug : String -> List Field -> Logger -> Task x ()
 debug message more logger =
-    write Debug "debug" message more logger
+    write debugLevel "debug" message more logger
 
 
 {-| What happens as it should.
@@ -144,21 +175,21 @@ debug message more logger =
 -}
 info : String -> List Field -> Logger -> Task x ()
 info message more logger =
-    write Info "info" message more logger
+    write infoLevel "info" message more logger
 
 
 {-| What is not as it should be, though the program goes on with its work.
 -}
 warning : String -> List Field -> Logger -> Task x ()
 warning message more logger =
-    write Warning "warning" message more logger
+    write warningLevel "warning" message more logger
 
 
 {-| What could not be done.
 -}
 error : String -> List Field -> Logger -> Task x ()
 error message more logger =
-    write Error "error" message more logger
+    write errorLevel "error" message more logger
 
 
 write : Level -> String -> String -> List Field -> Logger -> Task x ()

@@ -39,6 +39,8 @@ fields =
                     |> Expect.equal [ field "b" "2", field "a" "3", field "c" "5" ]
         , test "names that a line has already are changed" <|
             \_ -> List.map (\name -> (field name "1").name) [ "time", "level", "message", "Time", "at" ] |> Expect.equal [ "time_", "level_", "message_", "Time", "at" ]
+        , test "names that differ still do" <|
+            \_ -> List.map (\name -> (field name "1").name) [ "time_", "time__", "level_", "timer", "time_a", "_time" ] |> Expect.equal [ "time__", "time___", "level__", "timer", "time_a", "_time" ]
         ]
 
 
@@ -64,6 +66,7 @@ harm =
         , is "cannot look like a field" (line AsText "x level=error" []) "2027-01-15T08:00:00Z info    \"x level=error\""
         , is "cannot look like the end of a text" (line AsText "say \"no\"" []) "2027-01-15T08:00:00Z info    \"say \\\"no\\\"\""
         , is "is seen also if it is empty" (line AsText "" []) "2027-01-15T08:00:00Z info    \"\""
+        , is "has no name that belongs to the message" (line AsText "pay" [ field "now id" "1" ]) "2027-01-15T08:00:00Z info    pay \"now id\"=1"
         , is "shows which character it was" (line AsText "\u{202E}" []) "2027-01-15T08:00:00Z info    \"\\u202e\""
         ]
 

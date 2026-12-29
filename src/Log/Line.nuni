@@ -18,10 +18,13 @@ type alias Field =
     { name : String, value : String }
 
 
+{-| A line has a time, a level and a message, and never anything more by itself. A field by one of these names gets a `_`, and one that has some
+behind it already gets one more, so that names that differ still do.
+-}
 field : String -> String -> Field
 field name value =
     { name =
-        if name == "time" || name == "level" || name == "message" then
+        if List.any (\own -> String.startsWith own name && String.all (\c -> c == '_') (String.dropLeft (String.length own) name)) [ "time", "level", "message" ] then
             name ++ "_"
 
         else
@@ -50,7 +53,7 @@ toString : Form -> { time : Instant, level : String, message : String } -> List 
 toString form { time, level, message } fields =
     case form of
         AsText ->
-            List.foldl (\one line -> line ++ " " ++ plain one.name ++ "=" ++ one.value)
+            List.foldl (\one line -> line ++ " " ++ key one.name ++ "=" ++ one.value)
                 (Instant.toIso time ++ " " ++ String.padRight 7 ' ' level ++ " " ++ plain message)
                 fields
 
@@ -70,6 +73,17 @@ plain text =
 
     else
         text
+
+
+{-| As `plain`, but a space would have its beginning belong to what is before it.
+-}
+key : String -> String
+key name =
+    if String.contains " " name then
+        quoted name
+
+    else
+        plain name
 
 
 quoted : String -> String
